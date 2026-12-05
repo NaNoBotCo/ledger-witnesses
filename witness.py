@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 HEADER_LEN = 126
+UA = {"user-agent": "harpo555-witness/1"}  # Cloudflare refuses Python's default (error 1010)
 WRAP_LEN = 1088 + 48
 ZERO64 = bytes(64)
 
@@ -66,14 +67,14 @@ class Witness:
 
     # -- http --
     def get(self, path: str):
-        with urllib.request.urlopen(self.url + path, timeout=30) as r:
+        with urllib.request.urlopen(urllib.request.Request(self.url + path, headers=UA), timeout=30) as r:
             body = r.read()
             return json.loads(body) if r.headers.get("content-type", "").startswith("application/json") else body
 
     def post(self, path: str, obj: dict):
         req = urllib.request.Request(
             self.url + path, data=json.dumps(obj).encode(), method="POST",
-            headers={"content-type": "application/json", "authorization": f"Bearer {self.token}"},
+            headers={**UA, "content-type": "application/json", "authorization": f"Bearer {self.token}"},
         )
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.loads(r.read())
