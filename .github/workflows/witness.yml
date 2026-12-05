@@ -1,0 +1,58 @@
+name: witness
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  witness:
+    strategy:
+      fail-fast: false
+      matrix:
+        index: [1, 2]
+    runs-on: ubuntu-latest
+    concurrency: witness-${{ matrix.index }}
+    env:
+      LEDGER_URL: ${{ vars.LEDGER_URL }}
+    steps:
+      - name: Wait for a ledger address
+        if: env.LEDGER_URL == ''
+        run: echo "No LEDGER_URL repository variable yet; nothing to witness."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.LEDGER_URL != ''
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: env.LEDGER_URL != ''
+        with:
+          python-version: "3.12"
+      - name: Run witness ${{ matrix.index }}
+        if: env.LEDGER_URL != ''
+        env:
+          SEED: ${{ secrets[format('WITNESS_{0}_SEED', matrix.index)] }}
+          LEDGER_TOKEN: ${{ secrets[format('WITNESS_{0}_TOKEN', matrix.index)] }}
+          BRANCH: state-${{ matrix.index }}
+        run: |
+          set -euo pipefail
+          umask 077
+          pip install --quiet cryptography==51.0.1
+          W="$RUNNER_TEMP/w"
+          python -c "import os,sys; open(sys.argv[1],'wb').write(bytes.fromhex(os.environ['SEED']))" "$W.seed"
+          if git fetch --quiet origin "$BRANCH"; then
+            git show "origin/$BRANCH:state.json" > "$W.state.json"
+          fi
+          python witness.py run "$LEDGER_URL" "${{ matrix.index }}" "$W.seed"
+          rm -f "$W.seed"
+          cp "$W.state.json" state.json
+          git config user.name "witness-${{ matrix.index }}"
+          git config user.email "witness@users.noreply.github.com"
+          git checkout --quiet --orphan tmp
+          git rm -r --quiet --cached . 
+          git add state.json
+          if git fetch --quiet origin "$BRANCH"; then
+            git reset --quiet --soft "origin/$BRANCH"
+          fi
+          git commit --quiet -m "witness ${{ matrix.index }}: $(python -c "import json;s=json.load(open('state.json'));print(s['n'],'entries, head',s['head'][:16])")" || true
+          git push --quiet origin "HEAD:refs/heads/$BRANCH"
